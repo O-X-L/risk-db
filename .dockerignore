@@ -13,11 +13,6 @@
 src/riskdb/builder/build/*
 !src/riskdb/builder/build/.keep
 
-# Pre-downloaded DNSBL data (not needed for the generator)
-src/riskdb/dnsbl/*.json
-src/riskdb/dnsbl/*.zip
-src/riskdb/dnsbl/*.txt
-
 # Large test/example data (mounted in as read-only source volumes)
 testdata
 visualization
