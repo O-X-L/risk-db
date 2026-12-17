@@ -1,0 +1,37 @@
+services:
+  risk-db-builder:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        # Run with the same UID/GID as the user executing the container.
+        # Export them first (`export UID GID`) or set them in a local `.env` file.
+        UID: ${UID:-1000}
+    image: oxl/risk-db:latest
+    init: true
+    restart: "no"
+    # Rootless Podman only: map the container user to the host user so bind-mounted
+    # output is written with your UID. Uncomment for Podman; leave commented for Docker.
+    # userns_mode: "keep-id"
+    environment:
+      # Set to "0" to skip live PTR-queries and only use the PTR-cache.
+      RISKDB_QUERY_PTR: "1"
+    volumes:
+      # --- Source databases (read-only) -------------------------------------
+      # Unzipped ASN/GeoIP databases, e.g. from https://geoip.oxl.app:
+      #   asn_full.json        (asn_full.json.zip)
+      #   asn_ipv4_full.mmdb   (asn_ipv4_full.mmdb.zip)
+      #   asn_ipv6_full.mmdb   (asn_ipv6_full.mmdb.zip)
+      - ./data/downloads:/home/riskdb/Downloads:ro
+
+      # --- Reports (read-only) ----------------------------------------------
+      # One JSON report per line (same format as src/riskdb/builder/examples).
+      - ./data/reports:/opt/riskdb/src/riskdb/builder/examples:ro
+
+      # --- Result databases (written to the host) ----------------------------
+      # Pre-create this dir so it is owned by your user (and not root):
+      #   mkdir -p data/output
+      - ./data/output:/opt/riskdb/src/riskdb/builder/build
+
+      # --- Optional: persist the PTR-cache between runs (read-write) --------
+      # - ./data/cache:/home/riskdb/.cache
