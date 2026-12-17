@@ -8,3 +8,4 @@
 /src/riskdb/dnsbl/*.json
 /src/riskdb/dnsbl/*.zip
 /data/
+/.idea/
