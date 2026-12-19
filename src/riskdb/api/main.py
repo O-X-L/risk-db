@@ -13,6 +13,7 @@ from re import sub as regex_replace
 from json import dumps as json_dumps
 from json import loads as json_loads
 from ipaddress import ip_address, ip_network
+from os import environ
 
 sys_path.append(str(Path(__file__).parent.parent.parent))
 
@@ -284,4 +285,8 @@ if __name__ == '__main__':
 
     ASN_KIND_DATA = _init_asn_kind()
 
-    serve(app, host='127.0.0.1', port=8000)
+    serve(
+        app,
+        host=environ.get('RISKDB_API_HOST', '127.0.0.1'),
+        port=int(environ.get('RISKDB_API_PORT', '8000')),
+    )
