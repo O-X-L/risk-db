@@ -4,177 +4,251 @@
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <link rel="icon" type="image/svg" href="https://files.oxl.at/img/oxl3_sm.png">
+        <title>Risk-DB · Top ASNs</title>
 
-        <script src="https://d3js.org/d3.v4.min.js"></script>
+        <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+
         <style>
-            .bubble {
-                overflow: hidden;
-            }
-            .bubble:hover {
-                cursor: pointer;
-            }
-
-            .bubble-asn {
-                font-weight: bold;
-                text-anchor: middle;
+            :root {
+                --bg: #0b1220;
+                --panel: #161b22;
+                --border: #30363d;
+                --text: #e6edf3;
+                --muted: #8b949e;
+                --accent: #f0883e;
             }
 
-            .bubble-info {
-                visibility: hidden;
-                display: none;
+            * { box-sizing: border-box; }
+
+            body {
+                margin: 0;
+                min-height: 100vh;
+                background: var(--bg);
+                color: var(--text);
+                font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
             }
 
-            #infos {
-                top: 10px;
-                left: 20px;
-                width: 20vw;
-                height: 30vh;
-                background-color: whitesmoke;
-                opacity: 0.85;
-                z-index: 2;
-                border-radius: 10px;
-                border-width: 2px;
-                border-color: black;
-                border-style: solid;
-                position: absolute;
-                padding: 20px;
-                overflow: hidden;
+            header {
+                padding: 22px 28px 6px;
+                display: flex;
+                align-items: baseline;
+                gap: 12px;
+                flex-wrap: wrap;
+            }
+
+            header h1 {
+                font-size: 20px;
+                margin: 0;
+                font-weight: 600;
+                letter-spacing: -0.01em;
+            }
+
+            header .subtitle {
+                color: var(--muted);
+                font-size: 14px;
             }
 
             #chart {
-                display: inline-block;
+                width: 100%;
+                height: calc(100vh - 90px);
             }
-
         </style>
     </head>
     <body>
-        <!--
-            see: https://observablehq.com/@d3/bubble-chart/2
-            see2: https://medium.com/@jhren/d3-data-visualization-in-javascript-use-d3-js-to-create-a-bubble-chart-3fba181faacd
-        -->
-        <div id="infos"></div>
-        <svg id="chart"></svg>
+        <header>
+            <h1>Top ASNs by reported abuse</h1>
+            <span class="subtitle">OXL Risk-DB · click a bar to open the ASN</span>
+        </header>
+        <div id="chart"></div>
         <script>
             // start test webserver: 'python3 test_server.py'
-
             const TOP_N = 30;
-            const WIDTH = window.innerWidth;
-            const HEIGHT = window.innerHeight - 50;
-            const BUBBLE_PAD = 50;
-            const COLORSCHEME = [
-                // red-ish
-                "#B93022", "#FF383D", "#D32669", "#C43F03", "#E70291", "#E211C0", "#6A3D52", "#C75839", "#E7A8B0",
-                "#DB7277", "#A23E48",
-                // purple-ish
-                "#9F8AD2", "#4B2ED1", "#9C1091", "#EA77DF", "#8D0BE8", "#BB65BC", "#993CF3", "#9F09EF", "#CD0099",
-                "#EA2794", "#DC8581", "#9C1686",
-                // orange-ish
-                "#E37F6F", "#C5824E", "#FDCA29", "#D99620", "#E7C014", "#F9C630", "#F6BC55", "#B9AB58", "#DB8E94",
-                "#D27E7E",
-            ];
             const URL_KEY_MAP = {
-                'oxl_geoip': 'OXL GeoIP',
-                'ipinfo': 'IPInfo',
-                'shodan': 'Shodan',
+                oxl_geoip: 'OXL GeoIP',
+                ipinfo: 'IPInfo',
+                shodan: 'Shodan',
             };
 
-            function numberWithDot(x) {
-                return x.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+            const CATEGORY_DEFS = [
+                ['bot', 'Bots', '#ef4444'],
+                ['probe', 'Probes', '#f97316'],
+                ['rate', 'Rate-limit', '#f59e0b'],
+                ['attack', 'Attacks', '#ec4899'],
+                ['crawler', 'Crawlers', '#38bdf8'],
+                ['hosting', 'Hosting', '#8b5cf6'],
+                ['vpn', 'VPN', '#a855f7'],
+                ['proxy', 'Proxy', '#10b981'],
+                ['spam', 'Spam', '#14b8a6'],
+                ['malware', 'Malware', '#7c3aed'],
+            ];
+            const FALLBACK_COLOR = '#64748b';
+
+            let rows = [];
+
+            const KIND_COLORS = {
+                hosting: '#e11d48',
+                vpn: '#8b5cf6',
+                scanner: '#f59e0b',
+                crawler: '#38bdf8',
+                proxy: '#10b981',
+                isp: '#64748b',
+                education: '#fb923c',
+                tor: '#a78bfa',
+            };
+            const DEFAULT_COLOR = '#475569';
+
+            function fmt(n) {
+                if (n >= 1e12) return n.toExponential(2);
+                if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+                if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+                if (n >= 1e3) return (n / 1e3).toFixed(1) + 'k';
+                return String(n);
             }
 
-            function showASNInfos(e) {
-                let infos = JSON.parse(e.currentTarget.querySelectorAll(".bubble-info")[0].textContent);
-
-                let infoContainer = document.getElementById('infos');
-                infoContainer.style.left = `${e.clientX}px`;
-                infoContainer.style.top = `${e.clientY}px`;
-
-                infoContainer.innerHTML = `<b>ASN</b>: ${infos.asn}<br>`;
-                infoContainer.innerHTML += `<b>Org</b>: ${infos.info.org.name}<br>`;
-                if (infos.info.org.country != '' && infos.info.org.country !== null) {
-                    infoContainer.innerHTML += `<b>Country</b>: ${infos.info.org.country}<br>`;
+            function kindColor(kind) {
+                for (const k of kind) {
+                    if (KIND_COLORS[k]) return KIND_COLORS[k];
                 }
-                infoContainer.innerHTML += `<b>IPv4 Addresses</b>: ${numberWithDot(infos.info.ipv4)}<br>`;
-                infoContainer.innerHTML += `<b>IPv6 Addresses</b>: ${numberWithDot(infos.info.ipv6)}<br>`;
-                if (infos.kind.length > 0) {
-                    infoContainer.innerHTML += `<b>Kind</b>: ${infos.kind.join(', ')}<br>`;
-                }
-                let urls = [`<a href="https://risk.oxl.app/api/asn/${infos.asn}">OXL RiskDB</a>`];
-                for (let [k, v] of Object.entries(infos.info.url)) {
-                    urls.push(`<a href="${v}">${URL_KEY_MAP[k]}</a>`);
-                }
-                infoContainer.innerHTML += `<b>URLs</b>: ${urls.join(', ')}<br><hr>`;
-                infoContainer.innerHTML += `<small><b>Relative Reports</b>: ${infos.reports.relative_by_ipv4} (by IPv4)</small><br>`;
-                for (let [k, v] of Object.entries(infos.reports)) {
-                    if (k == 'relative_by_ipv4') {
-                        continue;
-                    }
-                    infoContainer.innerHTML += `<small><b>Reports ${k}</b>: ${numberWithDot(v)}</small><br>`;
-                }
+                return DEFAULT_COLOR;
             }
 
-            function createChart() {
-                d3.json('risk_asn_med.json', function(resp) {
-                    let data = [];
+            function tooltipHtml(params) {
+                if (!params || params.length === 0) return '';
+                const d = rows[params[0].dataIndex];
+                const org = (d.info && d.info.org && d.info.org.name) || '';
+                const country = (d.info && d.info.org && d.info.org.country) || '';
 
-                    for (let [asn, values] of Object.entries(resp)) {
-                        data.push({
-                            asn: asn, info: values.info, kind: values.kind, reports: values.reports,
-                            sortBy: values.reports.sum,
-                        })
+                let html = `<div style="font-weight:600;margin-bottom:6px">AS${d.asn}`;
+                if (org) html += ` · ${org}`;
+                html += '</div>';
+
+                if (country) html += `<div style="color:#8b949e;margin-bottom:8px">${country}</div>`;
+
+                if (d.kind && d.kind.length) {
+                    html += '<div style="margin-bottom:8px">' +
+                        d.kind.map(k =>
+                            `<span style="display:inline-block;background:${kindColor([k])}22;color:${kindColor([k])};border:1px solid ${kindColor([k])};border-radius:999px;padding:1px 8px;font-size:11px;margin-right:4px">${k}</span>`
+                        ).join('') +
+                        '</div>';
+                }
+
+                if (d.info && (d.info.ipv4 !== undefined || d.info.ipv6 !== undefined)) {
+                    html += '<div style="margin-bottom:8px;color:#8b949e">';
+                    if (d.info.ipv4 !== undefined) {
+                        html += `<div>IPv4 addresses: <span style="color:#e6edf3">${fmt(d.info.ipv4)}</span></div>`;
                     }
-
-                    const sortedData = data.sort((a, b) => b.reports.sum - a.reports.sum).slice(0, TOP_N);
-                    console.log(sortedData);
-
-                    const colorScale = d3.scaleOrdinal()
-                        .domain(sortedData.map(d => d.asn))
-                        .range(COLORSCHEME);
-
-                    const pack = d3.pack()
-                        .size([WIDTH - BUBBLE_PAD, HEIGHT - BUBBLE_PAD])
-                        .padding(5);
-
-                    const hierarchy = d3.hierarchy({children: sortedData})
-                        .sum(d => d.sortBy);
-
-                    const root = pack(hierarchy);
-
-                    const svg = d3.select("#chart")
-                        .attr("width", WIDTH)
-                        .attr("height", HEIGHT);
-
-                    const bubbles = svg.selectAll(".bubble")
-                        .data(root.descendants().slice(1))
-                        .enter()
-                        .append("g")
-                        .attr("class", "bubble")
-                        .attr("transform", d => `translate(${d.x + BUBBLE_PAD}, ${d.y + BUBBLE_PAD})`);
-
-                    bubbles.append("circle")
-                        .attr("r", d => d.r)
-                        .attr("fill", d => colorScale(d.data.asn));
-
-                    bubbles.append("text")
-                        .append("tspan")
-                        .attr("class", "bubble-asn")
-                        .text(d => d.data.asn);
-
-                    // hover infos
-                    bubbles.append("text")
-                        .append("tspan")
-                        .attr("class", "bubble-info")
-                        .text(d => JSON.stringify(d.data));
-
-                    for (let b of document.querySelectorAll(".bubble")) {
-                        b.addEventListener("click", showASNInfos);
+                    if (d.info.ipv6 !== undefined) {
+                        html += `<div>IPv6 addresses: <span style="color:#e6edf3">${fmt(d.info.ipv6)}</span></div>`;
                     }
+                    html += '</div>';
+                }
 
+                if (d.reports && d.reports.relative_by_ipv4 !== undefined) {
+                    html += `<div style="color:#8b949e;margin-bottom:8px">Relative reports: <span style="color:#e6edf3">${d.reports.relative_by_ipv4}</span> (by IPv4)</div>`;
+                }
+
+                html += '<div style="margin-bottom:6px">';
+                params.forEach(p => {
+                    if (p.value > 0) {
+                        html += `<div style="display:flex;justify-content:space-between;gap:16px"><span style="color:${p.color}">${p.seriesName}</span><span>${fmt(p.value)}</span></div>`;
+                    }
                 });
+                html += `<div style="display:flex;justify-content:space-between;gap:16px;border-top:1px solid #30363d;margin-top:4px;padding-top:4px"><span style="color:#8b949e">Total</span><span>${fmt(d.sum)}</span></div>`;
+                html += '</div>';
 
+                const urls = [`<a href="https://risk.oxl.app/api/asn/${d.asn}" style="color:#f0883e" target="_blank">OXL RiskDB</a>`];
+                if (d.info && d.info.url) {
+                    for (const [k, v] of Object.entries(d.info.url)) {
+                        if (URL_KEY_MAP[k]) urls.push(`<a href="${v}" style="color:#f0883e" target="_blank">${URL_KEY_MAP[k]}</a>`);
+                    }
+                }
+                html += `<div style="margin-top:8px;color:#8b949e">${urls.join(' · ')}</div>`;
+
+                return html;
             }
 
-            createChart();
+            fetch('risk_asn_med.json')
+                .then(r => r.json())
+                .then(function (data) {
+                    rows = Object.entries(data)
+                        .filter(([asn]) => asn !== '0')
+                        .map(([asn, v]) => ({ asn, ...v, sum: v.reports.sum }))
+                        .sort((a, b) => b.sum - a.sum)
+                        .slice(0, TOP_N);
+
+                    // report categories actually present in the data (kept in a stable order)
+                    const seen = new Set();
+                    rows.forEach(r => Object.keys(r.reports).forEach(k => {
+                        if (k !== 'sum' && k !== 'relative_by_ipv4') seen.add(k);
+                    }));
+                    const catList = CATEGORY_DEFS
+                        .filter(([k]) => seen.has(k))
+                        .map(([key, label, color]) => ({ key, label, color }));
+                    seen.forEach(k => {
+                        if (!CATEGORY_DEFS.some(([k2]) => k2 === k)) catList.push({ key: k, label: k, color: FALLBACK_COLOR });
+                    });
+
+                    const yLabels = rows.map(d => `AS${d.asn}${(d.info && d.info.org && d.info.org.name) ? ' · ' + d.info.org.name : ''}`);
+
+                    const chart = echarts.init(document.getElementById('chart'));
+
+                    const option = {
+                        backgroundColor: 'transparent',
+                        tooltip: {
+                            trigger: 'axis',
+                            axisPointer: { type: 'shadow' },
+                            backgroundColor: '#161b22',
+                            borderColor: '#30363d',
+                            textStyle: { color: '#e6edf3' },
+                            confine: true,
+                            formatter: tooltipHtml,
+                        },
+                        legend: {
+                            top: 0,
+                            textStyle: { color: '#8b949e' },
+                            itemWidth: 12,
+                            itemHeight: 12,
+                        },
+                        grid: { left: 12, right: 60, top: 36, bottom: 8, containLabel: true },
+                        xAxis: {
+                            type: 'value',
+                            axisLine: { lineStyle: { color: '#30363d' } },
+                            axisLabel: { color: '#8b949e', formatter: fmt },
+                            splitLine: { lineStyle: { color: '#1c2330' } },
+                        },
+                        yAxis: {
+                            type: 'category',
+                            inverse: true,
+                            data: yLabels,
+                            axisLine: { lineStyle: { color: '#30363d' } },
+                            axisLabel: {
+                                color: '#e6edf3',
+                                width: 230,
+                                overflow: 'truncate',
+                            },
+                            axisTick: { show: false },
+                        },
+                        series: catList.map(c => ({
+                            name: c.label,
+                            type: 'bar',
+                            stack: 'total',
+                            barMaxWidth: 22,
+                            emphasis: { focus: 'series' },
+                            itemStyle: { color: c.color },
+                            data: rows.map(r => r.reports[c.key] || 0),
+                        })),
+                    };
+
+                    chart.setOption(option);
+                    chart.on('click', function (p) {
+                        if (rows[p.dataIndex]) {
+                            window.open(`https://risk.oxl.app/api/asn/${rows[p.dataIndex].asn}`, '_blank');
+                        }
+                    });
+
+                    window.addEventListener('resize', function () { chart.resize(); });
+                })
+                .catch(function (err) { console.error('Failed to load ASN data', err); });
         </script>
     </body>
 </html>

@@ -1,12 +1,22 @@
 # Data Visualization
 
-You can find basic visualization examples for the latest data here: [www.risk.oxl.app](https://www.risk.oxl.app)
+Modern, dark-themed visualization examples for the latest data here: [www.risk.oxl.app](https://www.risk.oxl.app)
 
-----
+Each example is a single self-contained HTML file. Start the bundled test-webserver to serve the JSON data:
+
+```bash
+python3 test_server.py
+```
+
+- [World Map](#world-map) — `world_map.html` (svgMap)
+- [Top ASNs](#asn-stacked-bar-chart) — `asn_chart.html` (Apache ECharts)
+- [Top Networks](#network-tree-chart) — `net_tree.html` (Apache ECharts)
+
+---
 
 ## World Map
 
-It uses this javascript library: [StephanWagner/svgMap](https://github.com/StephanWagner/svgMap)
+Choropleth world map of reported abuse per country. It uses [StephanWagner/svgMap](https://github.com/StephanWagner/svgMap).
 
 Usage:
 
@@ -32,11 +42,13 @@ Usage:
 
 <img src="https://raw.githubusercontent.com/O-X-L/risk-db/refs/heads/latest/visualization/world_map_example.webp" alt="World Map Example" width="800"/>
 
-----
+---
 
-## ASN Bubble-Chart
+## ASN Stacked Bar Chart
 
-It uses this javascript library: [d3js](https://d3js.org/)
+Stacked horizontal bar chart of the top 30 ASNs by reported abuse. Each ASN is one bar split into its report categories and colored per category.
+
+Hover a bar for details (ASN/org, country, kind, IPv4/IPv6 addresses, relative reports, per-category counts and links). It uses [Apache ECharts](https://echarts.apache.org/).
 
 Usage:
 
@@ -48,15 +60,15 @@ Usage:
     python3 test_server.py
     ```
 
-3. Open the file in your browser: [http://localhost:8000/asn_chart.html](http://localhost:8000/world_map.html)
+3. Open the file in your browser: [http://localhost:8000/asn_chart.html](http://localhost:8000/asn_chart.html)
 
 <img src="https://raw.githubusercontent.com/O-X-L/risk-db/refs/heads/latest/visualization/asn_chart_example.webp" alt="ASN Chart Example" width="800"/>
 
-----
+---
 
 ## Network Tree-Chart
 
-It uses this javascript library: [d3js](https://d3js.org/)
+Treemap of the top 30 networks by reported abuse, colored by reputation. It uses [Apache ECharts](https://echarts.apache.org/).
 
 Usage:
 
@@ -78,6 +90,6 @@ Usage:
     python3 test_server.py
     ```
 
-3. Open the file in your browser: [http://localhost:8000/net_tree.html](http://localhost:8000/world_map.html)
+3. Open the file in your browser: [http://localhost:8000/net_tree.html](http://localhost:8000/net_tree.html)
 
 <img src="https://raw.githubusercontent.com/O-X-L/risk-db/refs/heads/latest/visualization/net_tree_example.webp" alt="Net Tree Example" width="800"/>

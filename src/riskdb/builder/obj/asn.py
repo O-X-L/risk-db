@@ -46,6 +46,54 @@ def _kinds_from_lookup_lists(asn: int, lookup_lists: dict) -> list:
     return k
 
 
+_ASN_KIND_CACHE = {}
+
+
+def get_asn_kind(asn: int, lookup_lists: dict) -> list:
+    # compute the (extended) ASN kind once and reuse it (used during PTR/build)
+    if asn in _ASN_KIND_CACHE:
+        return _ASN_KIND_CACHE[asn]
+
+    kind = _kinds_from_lookup_lists(asn, lookup_lists)
+    try:
+        info = compute_asn_info(asn, lookup_lists)
+        kind = _extend_asn_org_kinds(kind, info)
+
+    except KeyError:
+        # unknown ASN -> no org-based kind extension
+        pass
+
+    _ASN_KIND_CACHE[asn] = kind
+    return kind
+
+
+def compute_asn_info(asn: int, lookup_lists: dict) -> dict:
+    r = lookup_lists['asn'][str(asn)]
+    i = {
+        'name': r['info'].get('name', ''),
+        'org': {
+            'name': r['organization'].get('name', ''),
+            'country': r['organization'].get('country', ''),
+            'state': r['organization'].get('state', ''),
+            'website': r['organization'].get('website', ''),
+        },
+        'contacts': r.get('contacts', ''),
+        'url': {
+            'oxl_geoip': f'https://geoip.oxl.app/api/asn/{asn}',
+            'ipinfo': f'https://ipinfo.io/AS{asn}',
+            'shodan': f'https://www.shodan.io/search?query=asn%3A%22AS{asn}%22',
+        },
+    }
+
+    if 'ipv4' in r:
+        i['ipv4'] = sum((2 ** (32 - int(net_cidr.split('/', 1)[1]))) for net_cidr in r['ipv4'])
+
+    if 'ipv6' in r:
+        i['ipv6'] = sum((2 ** (128 - int(net_cidr.split('/', 1)[1]))) for net_cidr in r['ipv6'])
+
+    return i
+
+
 class ASN:
     def __init__(self, nr: int, lookup_lists: dict):
         self.id = nr
@@ -81,31 +129,8 @@ class ASN:
         return _kinds_from_lookup_lists(asn=self.id, lookup_lists=lookup_lists)
 
     def _init_info(self, lookup_lists: dict) -> dict:
-        r = lookup_lists['asn'][str(self.id)]
-        i = {
-            'name': r['info'].get('name', ''),
-            'org': {
-                'name': r['organization'].get('name', ''),
-                'country': r['organization'].get('country', ''),
-                'state': r['organization'].get('state', ''),
-                'website': r['organization'].get('website', ''),
-            },
-            'contacts': r.get('contacts', ''),
-            'url': {
-                'oxl_geoip': f'https://geoip.oxl.app/api/asn/{self.id}',
-                'ipinfo': f'https://ipinfo.io/AS{self.id}',
-                'shodan': f'https://www.shodan.io/search?query=asn%3A%22AS{self.id}%22',
-            },
-        }
-
-        if 'ipv4' in r:
-            i['ipv4'] = sum((2 ** (32 - int(net_cidr.split('/', 1)[1]))) for net_cidr in r['ipv4'])
-
-        if 'ipv6' in r:
-            i['ipv6'] = sum((2 ** (128 - int(net_cidr.split('/', 1)[1]))) for net_cidr in r['ipv6'])
-
+        i = compute_asn_info(asn=self.id, lookup_lists=lookup_lists)
         self.kind = _extend_asn_org_kinds(kind=self.kind, info=i)
-
         return i
 
     def relative_reports_by_ip(self) -> dict:

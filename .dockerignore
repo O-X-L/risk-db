@@ -1,0 +1,26 @@
+# VCS / tooling
+.git
+.gitignore
+.github
+.idea
+.venv
+
+# Python caches
+**/__pycache__
+**/*.pyc
+
+# Generated databases (rebuilt at runtime, mounted from the host)
+src/riskdb/builder/build/*
+!src/riskdb/builder/build/.keep
+
+# Large test/example data (mounted in as read-only source volumes)
+testdata
+visualization
+example
+reporting
+schema
+scripts
+
+# Docs
+*.md
+LICENSE

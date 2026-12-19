@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# data to visualize with d3js: https://observablehq.com/@d3/treemap/2
+# data to visualize with echarts treemap: https://echarts.apache.org/examples/en/editor.html?c=treemap-simple
 
 # pylint: disable=R0915
 
@@ -14,62 +14,57 @@ from maxminddb import open_database as mmdb_database
 SRC_PATH = Path(__file__).resolve().parent
 TOP_N = 30
 
-# todo: add change to last month
-DATA = {
-    'name': 'RiskDB Networks',
-    'children': [
-        {'name': 'root'}
-        # {
-        #     'name': 'Network /24',
-        # }
-    ]
-}
-
 
 # pylint: disable=E0606
 def main():
     with open(args.file_net, 'r', encoding='utf-8') as f:
         raw = json_loads(f.read())
 
-    # sort by 'sum' (max reports) or 'reported_ips' (worst reputation)
-    sorted_nets = dict(sorted(raw.items(), key=lambda item: item[1]['reported_ips'], reverse=True))
-    i = 0
+    # sort by 'reported_ips' (worst reputation first)
+    sorted_nets = sorted(raw.items(), key=lambda item: item[1]['reported_ips'], reverse=True)[:TOP_N]
 
+    out = []
     with mmdb_database(args.asn_db) as m:
-        for net, infos in sorted_nets.items():
-            if i == TOP_N:
-                break
-
+        for net, infos in sorted_nets:
             ip = net.split('/', 1)[0]
             ip_md = m.get(ip)
+            if ip_md is None:
+                # IP not present in the ASN-database
+                continue
 
-            asn = ip_md['asn'].replace('AS', '')
-            as_name = ip_md['as_name'] if 'as_name' in ip_md else ip_md['name']
+            asn = str(ip_md.get('asn', '')).replace('AS', '')
+            as_name = ip_md.get('as_name') or ip_md.get('name', '')
 
-            data = {
+            info_url = infos.get('info', {}).get('url', infos.get('url', {}))
+            entry = {
                 'name': net,
-                'asn': asn,
+                'value': infos['reports'].get('sum', 0),
+                'reported_ips': infos.get('reported_ips', 0),
+                'reputation': infos.get('reputation', 'ok'),
+                'kind': infos.get('kind', []),
+                'asn': int(asn) if asn.isdigit() else asn,
                 'as_name': as_name,
-                **infos,
+                'reports': infos.get('reports', {}),
+                'url': {
+                    'oxl_net': f'https://risk.oxl.app/api/net/{ip}',
+                    'oxl_asn': f'https://risk.oxl.app/api/asn/{asn}',
+                    'ipinfo': info_url.get('ipinfo_1', ''),
+                    'ipinfo_asn': f'https://ipinfo.io/AS{asn}',
+                },
             }
-            data['url']['net'] = f'https://risk.oxl.app/api/net/{asn}'
-            data['url']['ipinfo_asn'] = f'https://ipinfo.io/AS{asn}'
-            reports = data.pop('reports')
-            data = {**data, **reports}
 
             if 'country_code' in ip_md:
-                data['country'] = ip_md['country_code']
+                entry['country'] = ip_md['country_code']
 
-            DATA['children'].append(data)
-            i += 1
+            out.append(entry)
 
     with open(SRC_PATH / 'net_tree.json', 'w', encoding='utf-8') as f:
-        f.write(json_dumps(DATA, indent=4))
+        f.write(json_dumps(out, indent=2))
 
 
 if __name__ == '__main__':
     parser = ArgumentParser()
-    parser.add_argument('-a', '--asn-db', help='MMDB ASN data to use (OXL/IPInfo)', default='ipinfo_lite.mmdb')
-    parser.add_argument('-n', '--file-net', help='IPv4 or IPv6 JSON file to parse', default='risk_net4_med.json')
+    parser.add_argument('-a', '--asn-db', help='MMDB ASN data to use (OXL/IPInfo)', default='ipinfo_lite.mmdb', required=True)
+    parser.add_argument('-n', '--file-net', help='IPv4 or IPv6 JSON file to parse', default='risk_net4_med.json', required=True)
     args = parser.parse_args()
     main()
