@@ -36,6 +36,63 @@ IP_KINDS = list(PTR_FIND.keys())
 IP_KINDS.append('tor')
 
 
+def compute_ip_kind(ip: str, asn_kind: list, ptr: str, lookup_lists: dict) -> list[str]:
+    k = []
+    k.extend(asn_kind)
+
+    if ip in lookup_lists['tor']:
+        k.append('tor')
+
+    ip_obj = NetaddrIPAddress(ip)
+    for net in lookup_lists['vpns']:
+        if ip_obj in net:
+            k.append('vpn')
+
+    if ptr is None:
+        return k
+
+    p = ptr
+    if 'tor' not in k and p.find('tor-exit') != -1:
+        k.append('tor')
+
+    if 'tor' not in k and 'hosting' not in k:
+        for h_ptr in PTR_FIND['hosting']:
+            if p.find(h_ptr) != -1:
+                k.append('hosting')
+                break
+
+        for dyn_ptr in PTR_FIND['dynamic']:
+            if p.find(dyn_ptr) != -1:
+                k.append('dynamic')
+                break
+
+    if 'dynamic' not in k:
+        if 'crawler' not in k:
+            for crawler_ptr in PTR_FIND['crawler']:
+                if p.find(crawler_ptr) != -1:
+                    k.append('crawler')
+                    break
+
+        if 'scanner' not in k:
+            for scanner_ptr in PTR_FIND['scanner']:
+                if p.find(scanner_ptr) != -1:
+                    k.append('scanner')
+                    break
+
+        for proxy_ptr in PTR_FIND['proxy']:
+            if p.find(proxy_ptr) != -1:
+                k.append('proxy')
+                break
+
+    if 'dynamic' not in k and 'hosting' not in k:
+        for hack_ptr in PTR_FIND['maybe_hacked']:
+            if p.find(hack_ptr) != -1:
+                k.append('maybe_hacked')
+                break
+
+    return list(set(k))
+
+
 class IP:
     def __init__(self, ip: str, asn: ASN, lookup_lists: dict, ptr: str):
         self.ip = ip
@@ -80,60 +137,7 @@ class IP:
         }
 
     def _init_kind(self, lookup_lists: dict) -> list[str]:
-        k = []
-        k.extend(self.asn.kind)
-
-        if self.ip in lookup_lists['tor']:
-            k.append('tor')
-
-        ip_obj = NetaddrIPAddress(self.ip)
-        for net in lookup_lists['vpns']:
-            if ip_obj in net:
-                k.append('vpn')
-
-        if self.ptr is None:
-            return k
-
-        p = self.ptr
-        if 'tor' not in k and p.find('tor-exit') != -1:
-            k.append('tor')
-
-        if 'tor' not in k and 'hosting' not in k:
-            for h_ptr in PTR_FIND['hosting']:
-                if p.find(h_ptr) != -1:
-                    k.append('hosting')
-                    break
-
-            for dyn_ptr in PTR_FIND['dynamic']:
-                if p.find(dyn_ptr) != -1:
-                    k.append('dynamic')
-                    break
-
-        if 'dynamic' not in k:
-            if 'crawler' not in k:
-                for crawler_ptr in PTR_FIND['crawler']:
-                    if p.find(crawler_ptr) != -1:
-                        k.append('crawler')
-                        break
-
-            if 'scanner' not in k:
-                for scanner_ptr in PTR_FIND['scanner']:
-                    if p.find(scanner_ptr) != -1:
-                        k.append('scanner')
-                        break
-
-            for proxy_ptr in PTR_FIND['proxy']:
-                if p.find(proxy_ptr) != -1:
-                    k.append('proxy')
-                    break
-
-        if 'dynamic' not in k and 'hosting' not in k:
-            for hack_ptr in PTR_FIND['maybe_hacked']:
-                if p.find(hack_ptr) != -1:
-                    k.append('maybe_hacked')
-                    break
-
-        return list(set(k))
+        return compute_ip_kind(ip=self.ip, asn_kind=self.asn.kind, ptr=self.ptr, lookup_lists=lookup_lists)
 
     def _init_info(self) -> dict:
         return {

@@ -1,4 +1,4 @@
-# pylint: disable=R0915
+# pylint: disable=R0915,R0914
 
 from pathlib import Path
 from time import sleep, time
@@ -8,6 +8,7 @@ from json import JSONDecodeError
 from json import loads as json_loads
 from json import dumps as json_dumps
 from ipaddress import ip_address, AddressValueError
+from socket import socket, AF_INET6, SOCK_DGRAM
 
 from oxl_utils.ps import wait_for_threads
 from dns.resolver import Resolver, NoAnswer, NXDOMAIN, LifetimeTimeout, NoNameservers
@@ -17,18 +18,99 @@ from netaddr.core import AddrFormatError, AddrConversionError
 
 from riskdb.builder.util import log
 from riskdb.config import KIND_FILES
-from riskdb.builder.load_reports import FileLoader
+from riskdb.builder.obj.ip import compute_ip_kind
+from riskdb.builder.obj.asn import get_asn_kind
 from riskdb.builder.config import CACHE_FILE_PTR, ASN_JSON_FILE, TOR_EXIT_NODE_LIST, PTR_LOOKUP_THREADS, \
-    PTR_CACHE_DAYS, PTR_STATUS_COUNT, PTR_NAMESERVERS, PTR_MAX_QUERY_RETRIES, VPN_URLS, DOWNLOAD_TIMEOUT
+    PTR_CACHE_DAYS, PTR_STATUS_COUNT, PTR_NAMESERVERS_DEFAULT_V4, PTR_NAMESERVERS_DEFAULT_V6, \
+    PTR_NAMESERVERS_FILE, PTR_RATE_PER_NAMESERVER, PTR_MAX_QUERY_RETRIES, VPN_URLS, DOWNLOAD_TIMEOUT
 
 now = int(time())
 ptr_cache_lock = Lock()
 PTR_CACHE_SEC = PTR_CACHE_DAYS * 24 * 60 * 60
 
-dns_resolver = Resolver(configure=False)
-dns_resolver.lifetime = 1.0
-dns_resolver.timeout = 1.0
-dns_resolver.nameservers = PTR_NAMESERVERS
+
+def _has_ipv6_connectivity() -> bool:
+    # probe whether this host can reach IPv6 at all (UDP connect does not send
+    # packets - it just checks that an IPv6 route exists)
+    try:
+        s = socket(AF_INET6, SOCK_DGRAM)
+
+    except OSError:
+        return False
+
+    try:
+        s.connect(('2606:4700:4700::1111', 53))
+
+    except OSError:
+        return False
+
+    finally:
+        s.close()
+
+    return True
+
+
+def load_ptr_nameservers() -> list[str]:
+    has_ipv6 = _has_ipv6_connectivity()
+
+    if PTR_NAMESERVERS_FILE != '' and Path(PTR_NAMESERVERS_FILE).is_file():
+        ns = []
+        with open(PTR_NAMESERVERS_FILE, 'r', encoding='utf-8') as f:
+            for line in f.readlines():
+                line = line.strip()
+                if line == '' or line.startswith('#'):
+                    continue
+
+                ns.append(line)
+
+        # drop IPv6 nameservers when the host has no IPv6 connectivity
+        if not has_ipv6:
+            ns = [n for n in ns if n.find(':') == -1]
+
+    else:
+        ns = list(PTR_NAMESERVERS_DEFAULT_V4)
+        if has_ipv6:
+            ns.extend(PTR_NAMESERVERS_DEFAULT_V6)
+
+    return ns
+
+
+class ResolverSlot:
+    # one dnspython Resolver per nameserver so a given server is queried by
+    # at most one thread at a time (also enforces the per-server rate-limit)
+    def __init__(self, nameserver: str, rate_per_server: int):
+        self.resolver = Resolver(configure=False)
+        self.resolver.nameservers = [nameserver]
+        self.resolver.lifetime = 1.0
+        self.resolver.timeout = 1.0
+
+        self.min_interval = 1.0 / rate_per_server
+        self.last = 0.0
+        self.lock = Lock()
+
+    def resolve_address(self, ip: str):
+        with self.lock:
+            now_ts = time()
+            wait = self.last + self.min_interval - now_ts
+            if wait > 0:
+                sleep(wait)
+
+            self.last = time()
+            return self.resolver.resolve_address(ip)
+
+
+class ResolverPool:
+    def __init__(self, nameservers: list[str], rate_per_server: int):
+        self.slots = [ResolverSlot(ns, rate_per_server) for ns in nameservers]
+        self.counter = 0
+        self.lock = Lock()
+
+    def resolve_address(self, ip: str):
+        with self.lock:
+            slot = self.slots[self.counter % len(self.slots)]
+            self.counter += 1
+
+        return slot.resolve_address(ip)
 
 
 def load_lookup_list_asn() -> dict:
@@ -156,85 +238,141 @@ def _save_ptr_cache(ptrs: dict):
         f.write(json_dumps(new, indent=2))
 
 
-def query_ptrs(loader: FileLoader) -> dict:
-    def _ptr_lookup(_ip: str):
-        try:
-            ptr = [_r.to_text() for _r in dns_resolver.resolve_address(_ip)][0]
-            with ptr_cache_lock:
-                ptrs[_ip] = ptr.strip()
-                processing.remove(_ip)
+def query_ptrs(store, lookup_lists: dict):
+    pool = ResolverPool(nameservers=load_ptr_nameservers(), rate_per_server=PTR_RATE_PER_NAMESERVER)
 
-        except (IndexError, NXDOMAIN):
-            with ptr_cache_lock:
-                ptrs[_ip] = ''
-                processing.remove(_ip)
+    def _ptr_lookup(_ip: str, _asn: int):
+        ptr = ''
+        resolved = False
+        for _ in range(PTR_MAX_QUERY_RETRIES + 1):
+            try:
+                ptr = [_r.to_text() for _r in pool.resolve_address(_ip)][0].strip()
+                resolved = True
+                break
 
-        except (NoAnswer, DNSSyntaxError, NoNameservers, LifetimeTimeout):
-            with ptr_cache_lock:
-                processing.remove(_ip)
-                if ip not in error_counter:
-                    error_counter[ip] = 1
+            except (IndexError, NXDOMAIN):
+                # no PTR record - definitive answer
+                resolved = True
+                break
 
-                else:
-                    error_counter[ip] += 1
+            except (NoAnswer, DNSSyntaxError, NoNameservers, LifetimeTimeout):
+                # retry (possibly with a different nameserver)
+                continue
+
+        kind = compute_ip_kind(
+            ip=_ip, asn_kind=get_asn_kind(_asn, lookup_lists), ptr=ptr or None, lookup_lists=lookup_lists,
+        )
+
+        with ptr_cache_lock:
+            if resolved:
+                ptrs[_ip] = ptr
+
+            processing.remove(_ip)
+            results.append((_ip, ptr, kind))
 
     ia = 0
     ir = 0
     threads = []
     processing = []
-    error_counter = {}
-    retries_exceeded = []
+    results = []
+    pending = []
     ptrs = _load_ptr_cache()
 
+    def _flush_pending():
+        if len(pending) == 0:
+            return
+
+        store.set_ptr_batch(pending)
+        pending.clear()
+
     try:
-        for r in loader:
+        for ip, asn in store.iter_ips():
             ia += 1
 
-            # wait for thread-queue
-            while True:
-                finished = [t for t in threads if not t.is_alive()]
-                for t in finished:
-                    threads.remove(t)
+            # collect worker results
+            if len(results) > 0:
+                with ptr_cache_lock:
+                    batch = list(results)
+                    results.clear()
 
-                if len(threads) < PTR_LOOKUP_THREADS:
-                    break
+                pending.extend(batch)
 
-                sleep(0.005)
+            # already cached -> no query needed, just fill the aggregate store
+            if ip in ptrs:
+                ptr = ptrs[ip]
+                kind = compute_ip_kind(
+                    ip=ip, asn_kind=get_asn_kind(asn, lookup_lists),
+                    ptr=ptr or None, lookup_lists=lookup_lists,
+                )
+                pending.append((ip, ptr, kind))
 
-            ip = r['ip']
-            if ip in ptrs or ip in processing or ip in retries_exceeded:
-                continue
+            else:
+                # wait for thread-queue
+                while True:
+                    finished = [t for t in threads if not t.is_alive()]
+                    for t in finished:
+                        threads.remove(t)
 
-            if ip in error_counter and error_counter[ip] > PTR_MAX_QUERY_RETRIES:
-                retries_exceeded.append(ip)
-                continue
+                    if len(threads) < PTR_LOOKUP_THREADS:
+                        break
 
-            ir += 1
-            if ir % PTR_STATUS_COUNT == 0:
-                log(
-                    f'Querying.. {ir:_} ('
-                    f'rpq {round(ia / ir, 2)} | {ia:_} reports | {len(ptrs):_} ptrs | '
-                    f'errors {sum(error_counter.values()):_} | retries-exceeded {len(retries_exceeded)})')
+                    sleep(0.005)
 
-            with ptr_cache_lock:
-                processing.append(ip)
+                if ip in processing:
+                    continue
 
-            t = Thread(
-                target=_ptr_lookup,
-                kwargs={'_ip': ip},
-            )
-            threads.append(t)
-            t.start()
+                ir += 1
+                if ir % PTR_STATUS_COUNT == 0:
+                    log(
+                        f'Querying.. {ir:_} ('
+                        f'rpq {round(ia / ir, 2)} | {ia:_} ips | {len(ptrs):_} ptrs)')
+
+                with ptr_cache_lock:
+                    processing.append(ip)
+
+                t = Thread(
+                    target=_ptr_lookup,
+                    kwargs={'_ip': ip, '_asn': asn},
+                )
+                threads.append(t)
+                t.start()
+
+            if len(pending) >= 5000:
+                _flush_pending()
 
     except KeyboardInterrupt:
         wait_for_threads(threads, timeout=60)
+        _flush_pending()
         _save_ptr_cache(ptrs)
         raise
 
     wait_for_threads(threads, timeout=60)
+
+    with ptr_cache_lock:
+        batch = list(results)
+        results.clear()
+
+    pending.extend(batch)
+    _flush_pending()
     _save_ptr_cache(ptrs)
-    return ptrs
 
 
 def get_ptrs_from_cache() -> dict:
     return _load_ptr_cache()
+
+
+def fill_ptrs_from_cache(store, lookup_lists: dict):
+    # RISKDB_QUERY_PTR=0 mode: fill ptr/kind into the aggregate store from the cache only
+    ptrs = _load_ptr_cache()
+    rows = []
+    for ip, asn in store.iter_ips():
+        ptr = ptrs.get(ip, '')
+        kind = compute_ip_kind(
+            ip=ip, asn_kind=get_asn_kind(asn, lookup_lists), ptr=ptr or None, lookup_lists=lookup_lists,
+        )
+        rows.append((ip, ptr, kind))
+        if len(rows) >= 5000:
+            store.set_ptr_batch(rows)
+            rows = []
+
+    store.set_ptr_batch(rows)

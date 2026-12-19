@@ -1,5 +1,6 @@
-# pylint: disable=R0915
+# pylint: disable=R0915,R0914
 
+import json
 from pathlib import Path
 from json import dumps as json_dumps
 from os import remove as remove_file
@@ -9,14 +10,23 @@ from netaddr import IPSet
 from netaddr.ip import IPNetwork
 from mmdb_writer import MMDBWriter
 
+from riskdb.config import BUILD_DIR, RISK_CATEGORIES
 from riskdb.builder.util import log
-from riskdb.config import BUILD_DIR
+from riskdb.builder.obj.ip import IP_KIND_MAYBE_HACKED
 from riskdb.builder.config import DB_LEVELS, WRITE_MIN_REPORTS, MMDB_DESCRIPTION
 
 MIN_REPORTS = WRITE_MIN_REPORTS['ip']
 
 
-def build_dbs_ip(ips: dict):
+def _ip_kind(kind_json: str, maybe_hacked: int) -> list:
+    kind = json.loads(kind_json)
+    if maybe_hacked and IP_KIND_MAYBE_HACKED not in kind:
+        kind.append(IP_KIND_MAYBE_HACKED)
+
+    return kind
+
+
+def build_dbs_ip(store):
     for threshold, key in DB_LEVELS.items():
         log(f"Building type 'ip-{key}'")
         json4 = {}
@@ -24,21 +34,39 @@ def build_dbs_ip(ips: dict):
         mmdb4 = MMDBWriter(ip_version=4, description=MMDB_DESCRIPTION)
         mmdb6 = MMDBWriter(ip_version=6, description=MMDB_DESCRIPTION)
 
-        for k, v in ips.items():
-            if MIN_REPORTS > v.report_count:
-                continue
+        rows = store.fetch_ips(min_reports=MIN_REPORTS)
+        cat_counts = store.category_counts_by(column='ip', threshold=threshold, min_reports=MIN_REPORTS)
 
-            ip_set = IPSet(IPNetwork(k))
-            dump = v.dump(threshold)
+        for ip, ptr, kind_json, maybe_hacked, asn, total in rows:
+            reports = {c: cat_counts.get(ip, {}).get(c) for c in RISK_CATEGORIES if cat_counts.get(ip, {}).get(c, 0) > 0}
 
+            dump = {
+                'reports': {
+                    **reports,
+                    'sum': total,
+                },
+                'ptr': ptr,
+                'kind': _ip_kind(kind_json, maybe_hacked),
+                'info': {
+                    'url': {
+                        'net': f'https://risk.oxl.app/api/net/{ip}',
+                        'ipinfo': f'https://ipinfo.io/{ip}',
+                        'shodan': f'https://www.shodan.io/host/{ip}',
+                        'asn': f'https://risk.oxl.app/api/asn/{asn}',
+                    },
+                },
+                'asn': asn,
+            }
+
+            ip_set = IPSet(IPNetwork(ip))
             try:
-                IPv4Address(k)
+                IPv4Address(ip)
                 mmdb4.insert_network(ip_set, dump)
-                json4[k] = dump
+                json4[ip] = dump
 
             except AddressValueError:
                 mmdb6.insert_network(ip_set, dump)
-                json6[k] = dump
+                json6[ip] = dump
 
         log(f"Writing type 'ip-{key}'")
         _write_nets(key=key, mmdb4=mmdb4, mmdb6=mmdb6, json6=json6, json4=json4)
