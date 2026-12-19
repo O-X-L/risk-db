@@ -4,7 +4,7 @@ from riskdb.builder.util import log
 from riskdb.config import RISK_CATEGORIES
 from riskdb.builder.obj.report import Report
 
-ASN_KINDS = ['hosting', 'vpn', 'scanner', 'crawler', 'isp', 'education']
+ASN_KINDS = ['hosting', 'vpn', 'proxy', 'scanner', 'crawler', 'isp', 'education']
 ASN_FIND = {
     'hosting': ['host', 'cloud', 'server', 'datacenter', 'data center', 'rack'],
     'isp': ['tel', 'mobil'],

@@ -6,12 +6,15 @@ from riskdb.builder.obj.reporter import Reporter, ANONYMOUS
 
 class Report:
     def __init__(self, raw: dict, reporters: list[Reporter]):
+        # reports may contain JSON 'null' (None) values - coerce them to ''
+        raw = {k: (v if v is not None else '') for k, v in raw.items()}
+
         self.ip = raw['ip']
         self.ipv = 6 if self.ip.find(':') != -1 else 4
         self.ip_anonymized = raw['an'] == 1 if 'an' in raw else False
         self.category = raw['cat']
-        self.comment = raw['cmt']
-        self.by_ip = raw['by']
+        self.comment = raw.get('cmt', '')
+        self.by_ip = raw.get('by', '')
         self.user_agent = raw.get('ua', '')
         self.fingerprint_ja4 = raw.get('ja4', '')
 

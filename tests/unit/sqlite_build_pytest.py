@@ -15,6 +15,25 @@ def _raw(ip, cat):
     return {'ip': ip, 'cat': cat, 'cmt': '', 'by': '', 'token': '', 'time': 123, 'an': 0}
 
 
+def test_ingest_handles_null_string_fields(tmp_path):
+    # raw reports may contain JSON 'null' for optional string fields
+    store = AggregateStore(str(tmp_path / 'agg.sqlite'))
+    try:
+        reporters = [Reporter(user) for user in USERS]
+        asn_db = _FakeMMDB({'1.2.3.4': {'asn': 16509}})
+        loader = [{
+            'ip': '1.2.3.4', 'cat': 'bot', 'cmt': None, 'by': None,
+            'token': '', 'ua': None, 'ja4': None, 'an': 0,
+        }]
+
+        store.ingest(loader=loader, reporters=reporters, asn_db_ip4=asn_db, asn_db_ip6=asn_db)
+
+        totals = dict(store.totals_by('ip', min_reports=0))
+        assert totals == {'1.2.3.4': 1}
+    finally:
+        store.close()
+
+
 def test_ip_version():
     assert ip_version('1.2.3.4') == 4
     assert ip_version('2606:4700:4700::1111') == 6

@@ -3,7 +3,8 @@
 ----
 
 [![Lint](https://github.com/O-X-L/risk-db/actions/workflows/lint.yml/badge.svg)](https://github.com/O-X-L/risk-db/actions/workflows/lint.yml)
-[![Test](https://github.com/O-X-L/risk-db/actions/workflows/test.yml/badge.svg)](https://github.com/O-X-L/risk-db/actions/workflows/test.yml)
+[![Unit Test](https://github.com/O-X-L/risk-db/actions/workflows/unit_test.yml/badge.svg)](https://github.com/O-X-L/risk-db/actions/workflows/unit_test.yml)
+[![Functional Test](https://github.com/O-X-L/risk-db/actions/workflows/functional_test.yml/badge.svg)](https://github.com/O-X-L/risk-db/actions/workflows/functional_test.yml)
 
 This project wants to help admins/systems flag large quantities of bad traffic.
 
@@ -17,7 +18,7 @@ If you (*just*) want to keep track of abusers internally - you could also host y
 
 <a href="https://github.com/O-X-L/risk-db/blob/latest/visualization">
   <img src="https://raw.githubusercontent.com/O-X-L/risk-db/refs/heads/latest/visualization/world_map_example.webp" alt="World Map Example" width="70%"/>
-  <img src="https://raw.githubusercontent.com/O-X-L/risk-db/refs/heads/latest/visualization/asn_chart_example.webp" alt="ASN Chart Example" width="50%"/>
+  <img src="https://raw.githubusercontent.com/O-X-L/risk-db/refs/heads/latest/visualization/asn_chart_example.webp" alt="ASN Chart Example" width="70%"/>
 </a>
 
 ---
