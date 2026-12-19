@@ -3,7 +3,8 @@
 ----
 
 [![Lint](https://github.com/O-X-L/risk-db/actions/workflows/lint.yml/badge.svg)](https://github.com/O-X-L/risk-db/actions/workflows/lint.yml)
-[![Test](https://github.com/O-X-L/risk-db/actions/workflows/test.yml/badge.svg)](https://github.com/O-X-L/risk-db/actions/workflows/test.yml)
+[![Unit Test](https://github.com/O-X-L/risk-db/actions/workflows/unit_test.yml/badge.svg)](https://github.com/O-X-L/risk-db/actions/workflows/unit_test.yml)
+[![Functional Test](https://github.com/O-X-L/risk-db/actions/workflows/functional_test.yml/badge.svg)](https://github.com/O-X-L/risk-db/actions/workflows/functional_test.yml)
 
 This project wants to help admins/systems flag large quantities of bad traffic.
 
