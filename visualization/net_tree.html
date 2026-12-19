@@ -4,181 +4,169 @@
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <link rel="icon" type="image/svg" href="https://files.oxl.at/img/oxl3_sm.png">
+        <title>Risk-DB · Top Networks</title>
 
-        <script src="https://d3js.org/d3.v4.min.js"></script>
+        <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+
         <style>
+            :root {
+                --bg: #0b1220;
+                --panel: #161b22;
+                --border: #30363d;
+                --text: #e6edf3;
+                --muted: #8b949e;
+                --accent: #f0883e;
+            }
+
+            * { box-sizing: border-box; }
+
+            body {
+                margin: 0;
+                min-height: 100vh;
+                background: var(--bg);
+                color: var(--text);
+                font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            }
+
+            header {
+                padding: 22px 28px 6px;
+                display: flex;
+                align-items: baseline;
+                gap: 12px;
+                flex-wrap: wrap;
+            }
+
+            header h1 {
+                font-size: 20px;
+                margin: 0;
+                font-weight: 600;
+                letter-spacing: -0.01em;
+            }
+
+            header .subtitle {
+                color: var(--muted);
+                font-size: 14px;
+            }
+
             #chart {
-                width: 100vw;
-                height: 100vh;
+                width: 100%;
+                height: calc(100vh - 90px);
             }
-
-            .net {
-                overflow: hidden;
-                font-weight: bold;
-                transform
-            }
-            .net:hover {
-                cursor: pointer;
-            }
-
-            .net-cidr {
-                display: inline-block;
-                margin-top: 100px;
-            }
-
-            .net-info {
-                visibility: hidden;
-                display: none;
-            }
-
-            #infos {
-                width: 20vw;
-                height: 25vh;
-                background-color: whitesmoke;
-                opacity: 0.85;
-                z-index: 2;
-                border-radius: 10px;
-                border-width: 2px;
-                border-color: black;
-                border-style: solid;
-                position: absolute;
-                padding: 20px;
-                overflow: hidden;
-            }
-
         </style>
     </head>
     <body>
-        <!--
-            see: https://observablehq.com/@d3/treemap/2
-            see2: https://d3-graph-gallery.com/graph/treemap_basic.html
-        -->
-        <div id="infos"></div>
-        <svg id="chart"></svg>
+        <header>
+            <h1>Top networks by reported abuse</h1>
+            <span class="subtitle">OXL Risk-DB · box size = report volume · color = reputation</span>
+        </header>
+        <div id="chart"></div>
         <script>
             // start test webserver: 'python3 test_server.py'
+            const REPUTATION_COLORS = {
+                bad: '#e11d48',
+                warn: '#f59e0b',
+                sus: '#eab308',
+                info: '#38bdf8',
+                ok: '#475569',
+            };
 
-            const WIDTH = window.innerWidth;
-            const HEIGHT = window.innerHeight - 50;
-            const NET_PAD = 5;
-            const CATEGORIES = ['sum', 'bot', 'probe', 'rate', 'attack', 'crawler', 'spam', 'malware'];
-            const COLORSCHEME = [
-                // red-ish
-                "#B93022", "#FF383D", "#D32669", "#C43F03", "#E70291", "#E211C0", "#6A3D52", "#C75839", "#E7A8B0",
-                "#DB7277", "#A23E48",
-                // purple-ish
-                "#9F8AD2", "#4B2ED1", "#9C1091", "#EA77DF", "#8D0BE8", "#BB65BC", "#993CF3", "#9F09EF", "#CD0099",
-                "#EA2794", "#DC8581", "#9C1686",
-                // orange-ish
-                "#E37F6F", "#C5824E", "#FDCA29", "#D99620", "#E7C014", "#F9C630", "#F6BC55", "#B9AB58", "#DB8E94",
-                "#D27E7E",
-            ];
-            const URL_KEY_MAP_NET = {
-                'asn': 'OXL RiskDB ASN',
-                'net': 'OXL RiskDB Network',
-                'ipinfo_1': 'IPInfo Network-IP',
-                'ipinfo_2': 'IPInfo Network-Range',
-                'ipinfo_asn': 'IPInfo ASN',
+            function fmt(n) {
+                if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+                if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+                if (n >= 1e3) return (n / 1e3).toFixed(1) + 'k';
+                return String(n);
             }
 
-            function numberWithDot(x) {
-                return x.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-            }
+            function tooltipHtml(p) {
+                const d = p.data;
+                const rep = d.reputation || 'ok';
 
-            function showNetInfos(e) {
-                let infos = JSON.parse(e.currentTarget.querySelectorAll(".net-info")[0].textContent);
+                let html = `<div style="font-weight:600;margin-bottom:6px">${d.name}</div>`;
+                html += `<div style="margin-bottom:8px"><span style="display:inline-block;background:${REPUTATION_COLORS[rep]}22;color:${REPUTATION_COLORS[rep]};border:1px solid ${REPUTATION_COLORS[rep]};border-radius:999px;padding:1px 8px;font-size:11px">${rep.toUpperCase()}</span></div>`;
 
-                var infoContainer = document.getElementById('infos');
-                infoContainer.style.left = `${e.clientX}px`;
-                infoContainer.style.top = `${e.clientY}px`;
+                html += `<div style="margin-bottom:6px;color:#8b949e">`;
+                html += `<div>AS${d.asn}${d.as_name ? ' · ' + d.as_name : ''}</div>`;
+                if (d.country) html += `<div>Country: ${d.country}</div>`;
+                html += `<div>Reported IPs: ${fmt(d.reported_ips)}</div>`;
+                html += '</div>';
 
-                infoContainer.innerHTML = `<b>Network</b>: ${infos.name}<br>`;
-                infoContainer.innerHTML += `<b>Reported IPs</b>: ${infos.reported_ips}<br>`;
-                infoContainer.innerHTML += `<b>Reputation</b>: ${infos.reputation.toUpperCase()}<br>`;
-                infoContainer.innerHTML += `<b>ASN</b>: ${infos.asn}<br>`;
-                infoContainer.innerHTML += `<b>Org</b>: ${infos.as_name}<br>`;
-                if (infos.kind.length > 0) {
-                    infoContainer.innerHTML += `<b>Kind</b>: ${infos.kind.join(', ')}<br>`;
+                if (d.kind && d.kind.length) {
+                    html += `<div style="margin-bottom:8px;color:#8b949e">Kind: ${d.kind.join(', ')}</div>`;
                 }
 
-                if (infos.country !== undefined) {
-                    infoContainer.innerHTML += `<b>Country</b>: ${infos.country}<br>`;
-                }
-
-                let urls = [];
-                for (let [k, v] of Object.entries(infos.url)) {
-                    urls.push(`<a href="${v}">${k}</a>`);
-                }
-                infoContainer.innerHTML += `<b>URLs</b>: ${urls.join(', ')}<br><hr>`;
-
-                for (let c of CATEGORIES) {
-                    if (c in infos) {
-                        infoContainer.innerHTML += `<small><b>Reports ${c}</b>: ${numberWithDot(infos[c])}</small><br>`;
+                if (d.reports) {
+                    html += '<div style="margin-bottom:6px">';
+                    for (const [k, v] of Object.entries(d.reports)) {
+                        if (k === 'sum') continue;
+                        html += `<div style="display:flex;justify-content:space-between;gap:16px"><span style="color:#8b949e">${k}</span><span>${fmt(v)}</span></div>`;
                     }
+                    html += '</div>';
                 }
+
+                const urls = [];
+                if (d.url) {
+                    if (d.url.oxl_net) urls.push(`<a href="${d.url.oxl_net}" style="color:#f0883e" target="_blank">OXL Network</a>`);
+                    if (d.url.oxl_asn) urls.push(`<a href="${d.url.oxl_asn}" style="color:#f0883e" target="_blank">OXL ASN</a>`);
+                    if (d.url.ipinfo) urls.push(`<a href="${d.url.ipinfo}" style="color:#f0883e" target="_blank">IPInfo</a>`);
+                }
+                if (urls.length) html += `<div style="margin-top:8px">${urls.join(' · ')}</div>`;
+
+                return html;
             }
 
-            function createChart() {
-                d3.json('net_tree.json', function(data) {
-                    var svg = d3.select("#chart");
+            fetch('net_tree.json')
+                .then(r => r.json())
+                .then(function (data) {
+                    const chart = echarts.init(document.getElementById('chart'));
 
-                    var root = d3.stratify()
-                        .id(function(d) { return d.name; })
-                        .parentId(function(d) { if (d.name == 'root') { return null } else { return 'root' }; })
-                        (data.children);
+                    const option = {
+                        backgroundColor: 'transparent',
+                        tooltip: {
+                            trigger: 'item',
+                            backgroundColor: '#161b22',
+                            borderColor: '#30363d',
+                            textStyle: { color: '#e6edf3' },
+                            confine: true,
+                            formatter: tooltipHtml,
+                        },
+                        series: [{
+                            type: 'treemap',
+                            leafDepth: 1,
+                            roam: false,
+                            breadcrumb: { show: false },
+                            nodeClick: false,
+                            itemStyle: {
+                                borderColor: '#0b1220',
+                                borderWidth: 2,
+                                gapWidth: 2,
+                            },
+                            label: {
+                                show: true,
+                                formatter: function (p) {
+                                    return `${p.name}\n${fmt(p.value)}`;
+                                },
+                                color: '#e6edf3',
+                                fontSize: 12,
+                            },
+                            data: data.map(d => ({
+                                ...d,
+                                itemStyle: {
+                                    color: REPUTATION_COLORS[d.reputation] || REPUTATION_COLORS.ok,
+                                },
+                            })),
+                        }],
+                    };
 
-                    root.sum(function(d) { return +d.sum })
-
-                    d3.treemap()
-                        .size([WIDTH, HEIGHT])
-                        .padding(4)
-                        (root)
-
-                    const colorScale = d3.scaleOrdinal()
-                        .range(COLORSCHEME);
-
-                    const nets = svg.selectAll(".net")
-                        .data(root.descendants().slice(1))
-                        .enter()
-                        .append("g")
-                        .attr("class", "net");
-
-                    nets.append("rect")
-                        .attr('x', function (d) { return d.x0; })
-                        .attr('y', function (d) { return d.y0; })
-                        .attr('width', function (d) { return d.x1 - d.x0; })
-                        .attr('height', function (d) { return d.y1 - d.y0; })
-                        .style("fill", d => colorScale(d.data.reported_ips))
-                        .attr("class", "net");
-
-                    nets.append("text")
-                        .append("tspan")
-                        .attr("class", "net-cidr")
-                        .text(d => d.data.name)
-                        .style('fill', 'whitesmoke');
-
-                    // hover infos
-                    nets.append("text")
-                        .style("text-anchor", "bottom")
-                        .append("tspan")
-                        .attr("class", "net-info")
-                        .text(d => JSON.stringify(d.data));
-
-                    for (let n of document.querySelectorAll(".net")) {
-                        let r = n.querySelectorAll("rect")[0];
-                        if (r === undefined) {
-                            continue;
+                    chart.setOption(option);
+                    chart.on('click', function (p) {
+                        if (p.data && p.data.url && p.data.url.oxl_net) {
+                            window.open(p.data.url.oxl_net, '_blank');
                         }
-                        let c = n.querySelectorAll("text")[0];
-                        c.setAttribute("transform", `translate(${r.x.baseVal.value + NET_PAD}, ${r.y.baseVal.value + NET_PAD + 30})`);
+                    });
 
-                        n.addEventListener("click", showNetInfos);
-                    }
-
-                });
-            }
-
-            createChart();
+                    window.addEventListener('resize', function () { chart.resize(); });
+                })
+                .catch(function (err) { console.error('Failed to load network data', err); });
         </script>
     </body>
 </html>

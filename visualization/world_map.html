@@ -4,34 +4,135 @@
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <link rel="icon" type="image/svg" href="https://files.oxl.at/img/oxl3_sm.png">
+        <title>Risk-DB · World Map</title>
 
         <script src="https://cdn.jsdelivr.net/npm/svg-pan-zoom@3.6.1/dist/svg-pan-zoom.min.js"></script>
-        <script src="https://cdn.jsdelivr.net/gh/StephanWagner/svgMap@v2.7.2/dist/svgMap.min.js"></script>
-        <link href="https://cdn.jsdelivr.net/gh/StephanWagner/svgMap@v2.7.2/dist/svgMap.min.css" rel="stylesheet">
+        <script src="https://cdn.jsdelivr.net/npm/svgmap@v2.19.2/dist/svg-map.umd.min.js"></script>
+        <link href="https://cdn.jsdelivr.net/npm/svgmap@v2.19.2/dist/svg-map.min.css" rel="stylesheet">
+
+        <style>
+            :root {
+                --bg: #0b1220;
+                --ocean: #0d1b2a;
+                --panel: #161b22;
+                --border: #30363d;
+                --text: #e6edf3;
+                --muted: #8b949e;
+                --accent: #f0883e;
+            }
+
+            * { box-sizing: border-box; }
+
+            body {
+                margin: 0;
+                min-height: 100vh;
+                background: var(--bg);
+                color: var(--text);
+                font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            }
+
+            header {
+                padding: 22px 28px 6px;
+                display: flex;
+                align-items: baseline;
+                gap: 12px;
+                flex-wrap: wrap;
+            }
+
+            header h1 {
+                font-size: 20px;
+                margin: 0;
+                font-weight: 600;
+                letter-spacing: -0.01em;
+            }
+
+            header .subtitle {
+                color: var(--muted);
+                font-size: 14px;
+            }
+
+            #map {
+                padding: 8px 28px 28px;
+            }
+
+            /* --- svgMap dark-theme overrides --- */
+            .svgMap-map-wrapper {
+                background: var(--ocean) !important;
+                color: var(--text) !important;
+                border-radius: 10px;
+                box-shadow: 0 0 0 1px var(--border);
+            }
+
+            .svgMap-country {
+                stroke: var(--bg) !important;
+            }
+
+            .svgMap-country:hover,
+            .svgMap-country.svgMap-active {
+                stroke: var(--accent) !important;
+            }
+
+            .svgMap-map-controls-move,
+            .svgMap-map-controls-zoom {
+                background: var(--panel) !important;
+            }
+
+            .svgMap-control-button.svgMap-zoom-button:before,
+            .svgMap-control-button.svgMap-zoom-button:after {
+                background: var(--muted) !important;
+            }
+
+            .svgMap-tooltip {
+                background: var(--panel) !important;
+                border: 1px solid var(--border) !important;
+                border-bottom-color: var(--border) !important;
+                border-radius: 8px !important;
+                box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5) !important;
+            }
+
+            .svgMap-tooltip.svgMap-tooltip-flipped {
+                border-top-color: var(--border) !important;
+            }
+
+            .svgMap-tooltip .svgMap-tooltip-title {
+                color: var(--text) !important;
+            }
+
+            .svgMap-tooltip .svgMap-tooltip-content,
+            .svgMap-tooltip .svgMap-tooltip-content .svgMap-tooltip-no-data {
+                color: var(--muted) !important;
+            }
+
+            .svgMap-tooltip .svgMap-tooltip-content table td span {
+                color: var(--text) !important;
+            }
+
+            .svgMap-tooltip .svgMap-tooltip-pointer:after {
+                background: var(--panel) !important;
+                border-color: var(--border) !important;
+            }
+        </style>
     </head>
     <body>
-        <!-- see: https://stephanwagner.me/create-world-map-charts-with-svgmap#svgMapDemoGDP -->
-        <div id="svgMap"></div>
+        <header>
+            <h1>Reported abuse by country</h1>
+            <span class="subtitle">OXL Risk-DB · hover for details · scroll / drag to zoom</span>
+        </header>
+        <div id="map">
+            <div id="svgMap"></div>
+        </div>
         <script>
             // start test webserver: 'python3 test_server.py'
-            const RISK_DB_MAP_DATA = 'http://localhost:8000/world_map.json';
+            const RISK_DB_MAP_DATA = 'world_map.json';
 
-            function createMap(resp) {
-                console.log(resp);
-                new svgMap(resp);
+            function render(data) {
+                new svgMap(data);
             }
 
-            function fetchMapData() {
-                var http = new XMLHttpRequest();
-                http.onreadystatechange = function() {
-                    if (this.readyState == 4 && this.status == 200) {
-                        createMap(JSON.parse(this.responseText));
-                    }
-                };
-                http.open("GET", RISK_DB_MAP_DATA, true);
-                http.send();
-            }
-            fetchMapData();
+            fetch(RISK_DB_MAP_DATA)
+                .then(function (resp) { return resp.json(); })
+                .then(render)
+                .catch(function (err) { console.error('Failed to load map data', err); });
         </script>
     </body>
 </html>
