@@ -1,0 +1,10 @@
+# for dynamic/full lists refer to: https://github.com/O-X-L/risk-db-lists/tree/main/asn
+60729
+61125
+62744
+211619
+215125
+396507
+400226
+401332
+401401

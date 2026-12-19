@@ -42,7 +42,7 @@ echo "=> Building image '$IMAGE' using '$CONTAINER_ENGINE'"
   .
 
 echo '=> Running generator'
-"$CONTAINER_ENGINE" run --rm \
+"$CONTAINER_ENGINE" run --rm --log-driver=none \
   "${ENGINE_ARGS[@]}" \
   --env "RISKDB_QUERY_PTR=${RISKDB_QUERY_PTR:-1}" \
   --volume "$DOWNLOAD_DIR:/home/riskdb/Downloads:ro" \

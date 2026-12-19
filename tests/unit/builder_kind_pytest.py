@@ -1,7 +1,7 @@
 from netaddr import IPNetwork
 
 from riskdb.builder.obj.ip import compute_ip_kind
-from riskdb.builder.obj.asn import compute_asn_info, get_asn_kind
+from riskdb.builder.obj.asn import ASN_KINDS, compute_asn_info, get_asn_kind
 
 
 def _lookup_lists(tor=None, vpns=None):
@@ -10,7 +10,7 @@ def _lookup_lists(tor=None, vpns=None):
 
 def _asn_lookup(asn_data, kinds=None):
     l = {'asn': asn_data}
-    for kind in ('hosting', 'vpn', 'scanner', 'crawler', 'isp', 'education'):
+    for kind in ASN_KINDS:
         l[kind] = (kinds or {}).get(kind, [])
 
     return l
