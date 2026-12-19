@@ -6,3 +6,4 @@
 /src/riskdb/builder/build/*.mmdb
 /data/
 /.idea/
+.coverage

@@ -1,6 +1,6 @@
 ---
 
-name: Test
+name: Functional Test
 
 on:
   push:
@@ -9,12 +9,16 @@ on:
       - '**.py'
       - '.github/workflows/test.yml'
       # - 'requirements_lint.txt'
+      - 'src/riskdb/api/requirements.txt'
+      - 'src/riskdb/builder/requirements.txt'
   pull_request:
     branches: [latest, main]
     paths:
       - '**.py'
       - '.github/workflows/test.yml'
       # - 'requirements_lint.txt'
+      - 'src/riskdb/api/requirements.txt'
+      - 'src/riskdb/builder/requirements.txt'
 
 jobs:
   test:
