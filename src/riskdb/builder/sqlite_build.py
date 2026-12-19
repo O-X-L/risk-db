@@ -4,8 +4,10 @@ import json
 import sqlite3
 from ipaddress import ip_network
 from pathlib import Path
+from time import time
 
 from riskdb.config import NET_SIZE
+from riskdb.builder.util import log
 from riskdb.builder.obj.report import Report
 
 
@@ -70,9 +72,11 @@ class AggregateStore:
 
     # --- ingestion (catalog + aggregation in a single pass) ---
 
-    def ingest(self, loader, reporters, asn_db_ip4, asn_db_ip6, batch_size: int = 100_000):
+    def ingest(self, loader, reporters, asn_db_ip4, asn_db_ip6, batch_size: int = 100_000, log_interval: int = 30):
         ip_batch = {}
         report_batch = {}
+        i = 0
+        last_log = time()
         for raw in loader:
             try:
                 r = Report(raw=raw, reporters=reporters)
@@ -80,6 +84,7 @@ class AggregateStore:
             except KeyError:
                 continue
 
+            i += 1
             ip_batch[r.ip] = None
             key = (r.ip, r.category, r.legitimacy)
             report_batch[key] = report_batch.get(key, 0) + 1
@@ -92,6 +97,11 @@ class AggregateStore:
                 ip_batch = {}
                 self._flush_reports(report_batch)
                 report_batch = {}
+
+            if time() - last_log >= log_interval:
+                ips = self.conn.execute('SELECT COUNT(*) FROM ips').fetchone()[0] + len(ip_batch)
+                log(f'Loading reports.. {i:_} reports | {ips:_} IPs')
+                last_log = time()
 
         self._flush_catalog(ip_batch, asn_db_ip4, asn_db_ip6)
         self._flush_reports(report_batch)
