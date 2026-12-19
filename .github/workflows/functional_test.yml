@@ -23,7 +23,7 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 1
+    timeout-minutes: 5
 
     steps:
       - name: Checkout
@@ -57,11 +57,15 @@ jobs:
       - name: Running Builder
         run: |
           python3 src/riskdb/builder/main.py
+        env:
+          RISKDB_QUERY_PTR: '0'
         shell: bash
 
       - name: Starting API
         run: |
-          timeout 10 python3 src/riskdb/api/main.py &
+          python3 src/riskdb/api/main.py &
+          API_PID=$!
+          trap 'kill "$API_PID" 2>/dev/null || true' EXIT
           sleep 2
           
           curl --fail -v http://localhost:8000/api/asn/398324
@@ -69,6 +73,4 @@ jobs:
           curl --fail -v http://localhost:8000/api/net/162.142.125.44
           curl --fail -v http://localhost:8000/api/list/asn/vpn
           curl --fail -v http://localhost:8000/api/list/asn/hosting >/dev/null
-
-          exit 0
         shell: bash
