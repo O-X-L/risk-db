@@ -2,18 +2,21 @@
 
 # pylint: disable=E0606,C0413
 
-from time import time
+from time import sleep, time
 from hashlib import md5
 from pathlib import Path
-from threading import Lock
+from threading import Lock, Thread
 from datetime import datetime
 from socket import gethostname
 from sys import path as sys_path
 from re import sub as regex_replace
+from secrets import token_hex
 from json import dumps as json_dumps
 from json import loads as json_loads
 from ipaddress import ip_address, ip_network
-from os import environ
+from os import environ, listdir, remove, rename
+
+import logging
 
 sys_path.append(str(Path(__file__).parent.parent.parent))
 
@@ -42,13 +45,22 @@ NET_JSON_FILES = {
 
 report_lock = Lock()
 
+# reports are written locally and synced to a remote share in the background.
+# the local spool dir should be a persistent mount so unsynced reports survive restarts.
+REPORT_LOCAL_DIR = Path(environ.get('RISKDB_REPORT_LOCAL_DIR', '/tmp/riskdb-reports'))
+REPORT_SYNC_INTERVAL = int(environ.get('RISKDB_REPORT_SYNC_INTERVAL', '60'))
+# unique per process-start: avoids colliding with leftover local files after a restart
+REPORT_INSTANCE_ID = token_hex(3)  # 6 lowercase hex chars
+# the container hostname is not the host's hostname - allow overriding it via env
+REPORT_HOSTNAME = environ.get('RISKDB_API_HOSTNAME', gethostname())
+
 
 def _safe_comment(cmt: str) -> str:
     cmt = cmt.strip()
     if cmt.lower() == 'null':
         return ''
 
-    return regex_replace(r"[^\sa-zA-Z0-9_=+.-|\/']", '', cmt)[:100]
+    return regex_replace(r"[^\sa-zA-Z0-9_=+.\-|/']", '', cmt)[:100]
 
 
 def _response_json(code: int, data: dict) -> Response:
@@ -146,7 +158,8 @@ def report() -> Response:
     if 'Token' in request.headers and request.headers['Token'] in USER_TOKENS:
         r['token'] = md5(request.headers['Token'].encode('utf-8')).hexdigest()[:6]
 
-    out_file = REPORT_DIR / f'{datetime.now().strftime("%Y-%m-%d")}_{gethostname()}.txt'
+    REPORT_LOCAL_DIR.mkdir(parents=True, exist_ok=True)
+    out_file = REPORT_LOCAL_DIR / f'{_report_prefix()}_{REPORT_INSTANCE_ID}.txt'
     with report_lock:
         with open(out_file, 'a+', encoding='utf-8') as fo:
             fo.write(json_dumps(r) + '\n')
@@ -273,7 +286,77 @@ def _init_asn_kind() -> dict:
     return data
 
 
+def _report_prefix() -> str:
+    return f'{datetime.now().strftime("%Y-%m-%d")}_{REPORT_HOSTNAME}'
+
+
+def _remote_file_name(name: str) -> str:
+    # derive the remote target from a local file-name:
+    # 'YYYY-MM-DD_hostname_instance.txt[.uniq.sync]' -> 'YYYY-MM-DD_hostname.txt'
+    stem = name.split('.txt', 1)[0]
+    return f'{stem.rsplit("_", 1)[0]}.txt'
+
+
+def _sync_reports():
+    # move locally-buffered report-files to the (slower) remote share, concatenating
+    # them into the per-day/per-host reports-file
+    if not REPORT_LOCAL_DIR.is_dir():
+        return
+
+    # 1) move freshly-written .txt files aside under the shared lock (unique names
+    #    so a previous failed attempt is never overwritten)
+    for name in listdir(REPORT_LOCAL_DIR):
+        if not name.endswith('.txt'):
+            continue
+
+        backup_path = REPORT_LOCAL_DIR / f'{name}.{token_hex(4)}.sync'
+        with report_lock:
+            try:
+                rename(REPORT_LOCAL_DIR / name, backup_path)
+
+            except FileNotFoundError:
+                pass
+
+    # 2) flush every spooled file (fresh + left over from failed attempts) to the share
+    for name in listdir(REPORT_LOCAL_DIR):
+        if not name.endswith('.sync'):
+            continue
+
+        sync_path = REPORT_LOCAL_DIR / name
+        try:
+            with open(sync_path, 'r', encoding='utf-8') as src, \
+                    open(REPORT_DIR / _remote_file_name(name), 'a', encoding='utf-8') as dst:
+                for line in src:
+                    dst.write(line)
+
+        except OSError as e:
+            # share unavailable - keep the file and retry on the next interval
+            logging.warning('Failed to sync reports to the share (Error: %s) - retrying next interval', e)
+            continue
+
+        # success - drop the local file
+        try:
+            remove(sync_path)
+
+        except FileNotFoundError:
+            pass
+
+
+def _report_sync_worker():
+    while True:
+        try:
+            _sync_reports()
+
+        except OSError as e:
+            logging.warning('Report sync failed (Error: %s) - retrying next interval', e)
+
+        sleep(REPORT_SYNC_INTERVAL)
+
+
 if __name__ == '__main__':
+    REPORT_LOCAL_DIR.mkdir(parents=True, exist_ok=True)
+    Thread(target=_report_sync_worker, daemon=True).start()
+
     with open(ASN_JSON_FILE, 'r', encoding='utf-8') as f:
         ASN_DATA = json_loads(f.read())
 

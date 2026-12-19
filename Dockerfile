@@ -12,7 +12,8 @@ RUN apt-get update \
 
 ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PATH=/home/riskdb/.local/bin:/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 # Unprivileged service user. Build with --build-arg UID=$(id -u)
 # so the container runs with the same UID as the user executing it (never root).
@@ -23,10 +24,6 @@ RUN groupadd --gid "${UID}" riskdb; \
 # PTR-cache ($HOME/.cache) from $HOME.
 ENV HOME=/home/riskdb
 
-# Python dependencies
-COPY src/riskdb/builder/requirements.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir -r /tmp/requirements.txt
-
 # Application source
 WORKDIR /opt/riskdb
 COPY src /opt/riskdb/src
@@ -36,6 +33,10 @@ RUN mkdir -p "$HOME/Downloads" "$HOME/.cache" \
     && chown -R riskdb:riskdb "$HOME" /opt/riskdb/src/riskdb/builder
 
 USER riskdb
+
+# Python dependencies
+COPY src/riskdb/builder/requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir --user -r /tmp/requirements.txt
 
 # Result databases are written here -> mount this to the host (read-write).
 VOLUME /opt/riskdb/src/riskdb/builder/build
