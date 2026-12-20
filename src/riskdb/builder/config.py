@@ -25,7 +25,16 @@ DOWNLOAD_TIMEOUT = 5  # do not wait forever if something changed (p.e. firewall 
 
 PTR_LOOKUP_THREADS = 50
 PTR_CACHE_DAYS = 30
-PTR_STATUS_COUNT = 10_000
+# emit a progress line at most every N seconds while querying PTRs
+PTR_STATUS_INTERVAL_SEC = int(environ.get('RISKDB_PTR_STATUS_INTERVAL', '60'))
+
+# per-query DNS lifetime/timeout (sec). lowering this makes unresolvable IPs fail
+# faster and therefore increases throughput, at the cost of a slightly higher
+# chance of missing slow-but-valid answers.
+PTR_LOOKUP_TIMEOUT = float(environ.get('RISKDB_PTR_TIMEOUT', '1.0'))
+# persist the in-progress PTR-cache every N seconds so a crash/power-off only
+# loses the last few minutes of lookups instead of the whole run.
+PTR_CACHE_FLUSH_SEC = int(environ.get('RISKDB_PTR_FLUSH_SEC', '300'))
 
 # max queries per second per nameserver - spread the load so resolvers do not block us
 PTR_RATE_PER_NAMESERVER = 10
@@ -92,7 +101,7 @@ PTR_NAMESERVERS_DEFAULT_V6 = [
 ]
 
 PTR_MAX_QUERY_RETRIES = 2  # lower to get faster query-times and lower error-rates
-CACHE_FILE_PTR = f"{environ['HOME']}/.cache/oxl-riskdb-cache-ptr.json"
+PTR_CACHE_DB_FILE = environ.get('RISKDB_PTR_CACHE_FILE', f"{environ['HOME']}/.cache/oxl-riskdb-cache-ptr.sqlite")
 # intermediate SQLite store used to aggregate reports on disk (not in RAM)
 AGGREGATE_DB_FILE = environ.get('RISKDB_DB_FILE', f"{environ['HOME']}/.cache/riskdb-aggregate.sqlite")
 
