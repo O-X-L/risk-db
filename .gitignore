@@ -7,3 +7,5 @@
 /data/
 /.idea/
 .coverage
+*.pyc
+__pycache__

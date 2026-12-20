@@ -4,9 +4,7 @@ from pathlib import Path
 from time import sleep, time
 from threading import Lock, Thread
 from os import system as os_shell
-from json import JSONDecodeError
 from json import loads as json_loads
-from json import dumps as json_dumps
 from ipaddress import ip_address, AddressValueError
 from socket import socket, AF_INET6, SOCK_DGRAM
 
@@ -20,13 +18,13 @@ from riskdb.builder.util import log
 from riskdb.config import KIND_FILES
 from riskdb.builder.obj.ip import compute_ip_kind
 from riskdb.builder.obj.asn import get_asn_kind
-from riskdb.builder.config import CACHE_FILE_PTR, ASN_JSON_FILE, TOR_EXIT_NODE_LIST, PTR_LOOKUP_THREADS, \
-    PTR_CACHE_DAYS, PTR_STATUS_COUNT, PTR_NAMESERVERS_DEFAULT_V4, PTR_NAMESERVERS_DEFAULT_V6, \
-    PTR_NAMESERVERS_FILE, PTR_RATE_PER_NAMESERVER, PTR_MAX_QUERY_RETRIES, VPN_URLS, DOWNLOAD_TIMEOUT
+from riskdb.builder.ptr_cache import PtrCache
+from riskdb.builder.config import ASN_JSON_FILE, TOR_EXIT_NODE_LIST, PTR_LOOKUP_THREADS, \
+    PTR_STATUS_INTERVAL_SEC, PTR_NAMESERVERS_DEFAULT_V4, PTR_NAMESERVERS_DEFAULT_V6, \
+    PTR_NAMESERVERS_FILE, PTR_RATE_PER_NAMESERVER, PTR_MAX_QUERY_RETRIES, PTR_LOOKUP_TIMEOUT, \
+    PTR_CACHE_FLUSH_SEC, VPN_URLS, DOWNLOAD_TIMEOUT
 
-now = int(time())
 ptr_cache_lock = Lock()
-PTR_CACHE_SEC = PTR_CACHE_DAYS * 24 * 60 * 60
 
 
 def _has_ipv6_connectivity() -> bool:
@@ -81,8 +79,8 @@ class ResolverSlot:
     def __init__(self, nameserver: str, rate_per_server: int):
         self.resolver = Resolver(configure=False)
         self.resolver.nameservers = [nameserver]
-        self.resolver.lifetime = 1.0
-        self.resolver.timeout = 1.0
+        self.resolver.lifetime = PTR_LOOKUP_TIMEOUT
+        self.resolver.timeout = PTR_LOOKUP_TIMEOUT
 
         self.min_interval = 1.0 / rate_per_server
         self.last = 0.0
@@ -186,60 +184,21 @@ def load_lookup_lists() -> dict:
 
 
 def _load_ptr_cache() -> dict:
-    ptrs = {}
-    if Path(CACHE_FILE_PTR).is_file():
-        with open(CACHE_FILE_PTR, 'r', encoding='utf-8') as f:
-            try:
-                ptrs_raw = json_loads(f.read())
-                for ip, ptr_ts in ptrs_raw.items():
-                    if 't' not in ptr_ts or not isinstance(ptr_ts['t'], int) or 'p' not in ptr_ts:
-                        continue
+    cache = PtrCache()
+    try:
+        return cache.load(int(time()))
 
-                    if (ptr_ts['t'] + PTR_CACHE_SEC) > now:
-                        ptrs[ip] = ptr_ts['p']
-
-            except (JSONDecodeError, ValueError, KeyError, TypeError) as e:
-                log(f'WARN: Failed to load PTR-cache (Error: {e})')
-
-    return ptrs
-
-
-def _save_ptr_cache(ptrs: dict):
-    current = {}
-    new = {}
-
-    cache_file = Path(CACHE_FILE_PTR)
-    if not cache_file.parent.is_dir():
-        cache_file.parent.mkdir()
-
-    if cache_file.is_file():
-        with open(CACHE_FILE_PTR, 'r', encoding='utf-8') as f:
-            try:
-                current = json_loads(f.read())
-
-            except JSONDecodeError:
-                log('WARN: Failed to load PTR-cache')
-
-    for ip, ptr in ptrs.items():
-        if ip not in current or 't' not in current[ip] or not isinstance(current[ip]['t'], int):
-            ts = now
-
-        elif (current[ip]['t'] + PTR_CACHE_SEC) > now:
-            # was just updated
-            ts = now
-
-        else:
-            # making sure we keep the existing timestamp so the cache gets invalidated some day
-            ts = current[ip]['t']
-
-        new[ip] = {'p': ptr, 't': ts}
-
-    with open(CACHE_FILE_PTR, 'w', encoding='utf-8') as f:
-        f.write(json_dumps(new, indent=2))
+    finally:
+        cache.close()
 
 
 def query_ptrs(store, lookup_lists: dict):
     pool = ResolverPool(nameservers=load_ptr_nameservers(), rate_per_server=PTR_RATE_PER_NAMESERVER)
+    cache = PtrCache()
+    ptrs = cache.load(int(time()))
+    dirty = {}
+    last_flush = time()
+    last_status_log = time()
 
     def _ptr_lookup(_ip: str, _asn: int):
         ptr = ''
@@ -250,12 +209,12 @@ def query_ptrs(store, lookup_lists: dict):
                 resolved = True
                 break
 
-            except (IndexError, NXDOMAIN):
+            except (IndexError, NXDOMAIN, NoAnswer):
                 # no PTR record - definitive answer
                 resolved = True
                 break
 
-            except (NoAnswer, DNSSyntaxError, NoNameservers, LifetimeTimeout):
+            except (DNSSyntaxError, NoNameservers, LifetimeTimeout):
                 # retry (possibly with a different nameserver)
                 continue
 
@@ -266,6 +225,7 @@ def query_ptrs(store, lookup_lists: dict):
         with ptr_cache_lock:
             if resolved:
                 ptrs[_ip] = ptr
+                dirty[_ip] = ptr
 
             processing.remove(_ip)
             results.append((_ip, ptr, kind))
@@ -276,7 +236,6 @@ def query_ptrs(store, lookup_lists: dict):
     processing = []
     results = []
     pending = []
-    ptrs = _load_ptr_cache()
 
     def _flush_pending():
         if len(pending) == 0:
@@ -284,6 +243,31 @@ def query_ptrs(store, lookup_lists: dict):
 
         store.set_ptr_batch(pending)
         pending.clear()
+
+    def _flush_cache():
+        nonlocal last_flush
+        with ptr_cache_lock:
+            if len(dirty) == 0:
+                last_flush = time()
+                return
+
+            batch = dict(dirty)
+            dirty.clear()
+
+        cache.save(batch, int(time()))
+        last_flush = time()
+        log(f'Flushed PTR-cache ({len(batch):_} new)')
+
+    def _log_status():
+        nonlocal last_status_log
+        if ir == 0:
+            last_status_log = time()
+            return
+
+        log(
+            f'Querying.. {ir:_} ('
+            f'rpq {round(ia / ir, 2)} | {ia:_} ips | {len(ptrs):_} ptrs)')
+        last_status_log = time()
 
     try:
         for ip, asn in store.iter_ips():
@@ -322,10 +306,6 @@ def query_ptrs(store, lookup_lists: dict):
                     continue
 
                 ir += 1
-                if ir % PTR_STATUS_COUNT == 0:
-                    log(
-                        f'Querying.. {ir:_} ('
-                        f'rpq {round(ia / ir, 2)} | {ia:_} ips | {len(ptrs):_} ptrs)')
 
                 with ptr_cache_lock:
                     processing.append(ip)
@@ -340,21 +320,23 @@ def query_ptrs(store, lookup_lists: dict):
             if len(pending) >= 5000:
                 _flush_pending()
 
-    except KeyboardInterrupt:
+            if time() - last_flush >= PTR_CACHE_FLUSH_SEC:
+                _flush_cache()
+
+            if time() - last_status_log >= PTR_STATUS_INTERVAL_SEC:
+                _log_status()
+
+    finally:
         wait_for_threads(threads, timeout=60)
+
+        with ptr_cache_lock:
+            batch = list(results)
+            results.clear()
+
+        pending.extend(batch)
         _flush_pending()
-        _save_ptr_cache(ptrs)
-        raise
-
-    wait_for_threads(threads, timeout=60)
-
-    with ptr_cache_lock:
-        batch = list(results)
-        results.clear()
-
-    pending.extend(batch)
-    _flush_pending()
-    _save_ptr_cache(ptrs)
+        _flush_cache()
+        cache.close()
 
 
 def get_ptrs_from_cache() -> dict:
